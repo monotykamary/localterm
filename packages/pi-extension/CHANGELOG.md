@@ -1,5 +1,11 @@
 # @monotykamary/pi-localterm
 
+## 0.5.2
+
+### Patch Changes
+
+- Develop and test pi-localterm against Pi 1.9.1. Pi remains a host-provided wildcard peer.
+
 ## 0.5.1
 
 ### Patch Changes
