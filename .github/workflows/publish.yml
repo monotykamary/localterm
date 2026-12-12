@@ -4,8 +4,8 @@ name: Publish
 #
 #   1. Version the packages (`bun run version` applies the pending changesets)
 #      and commit that as `chore(release): ...`.
-#   2. Push it to main. This workflow publishes every version that npm does
-#      not have yet; any other push is a no-op.
+#   2. Push it to main. A Pi-only version bump publishes just the extension.
+#      Other releases publish every version missing from npm.
 #
 # Run it from the Actions tab to retry a failed release, or tick "dry_run" to
 # build, check and pack without publishing.
@@ -56,10 +56,17 @@ jobs:
       - name: Find versions npm does not have
         id: release
         env:
+          BEFORE: ${{ github.event.before }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          packages="server cli pi-extension"
+          if [[ -n "$BEFORE" ]]; then
+            changed=$(git diff --name-only "$BEFORE" HEAD -- packages/{server,cli}/package.json)
+            if [[ -z "$changed" ]]; then packages="pi-extension"; fi
+          fi
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
           specs=$(
-          for p in server cli pi-extension; do
+          for p in $packages; do
             node -p "const p = require('./packages/$p/package.json'); p.name + '@' + p.version"
           done
           )
@@ -136,13 +143,16 @@ jobs:
       - name: Publish
         if: steps.release.outputs.mode != 'skip'
         env:
+          PACKAGES: ${{ steps.release.outputs.packages }}
           MODE: ${{ steps.release.outputs.mode }}
         run: |
           # Trusted publishing needs npm 11.5.1 or newer.
           npm install --global npm@latest
           cd "$RUNNER_TEMP"
           # ./ keeps npm from reading pack/name.tgz as a GitHub repo shorthand.
-          for tarball in ./pack/*.tgz; do
+          for p in $PACKAGES; do
+            matches=(./pack/*-"$p".tgz)
+            tarball=${matches[0]}
             spec=$(tar -xOzf "$tarball" package/package.json | node -p "const p = JSON.parse(require('fs').readFileSync(0, 'utf8')); p.name + '@' + p.version")
             echo "::group::$spec"
             tar -tzf "$tarball"
@@ -164,8 +174,10 @@ jobs:
 
       - name: Tag released versions
         if: steps.release.outputs.mode == 'publish'
+        env:
+          PACKAGES: ${{ steps.release.outputs.packages }}
         run: |
-          for p in server cli pi-extension; do
+          for p in $PACKAGES; do
             spec=$(node -p "const p = require('./packages/$p/package.json'); p.name + '@' + p.version")
             if (cd "$RUNNER_TEMP" && npm view "$spec" version >/dev/null 2>&1) && ! git rev-parse -q --verify "refs/tags/$spec" >/dev/null; then
               git tag "$spec"
